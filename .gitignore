@@ -1,0 +1,8 @@
+node_modules/
+client/dist/
+client/site-deploy.zip
+server/data/*.db
+server/data/*.db-*
+server/.env
+.env
+logs/*.log

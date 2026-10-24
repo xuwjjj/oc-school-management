@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: oc-school-api-marco
+    runtime: node
+    region: singapore
+    plan: starter
+    rootDir: server
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: school-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DB_PATH
+        value: /var/data/school.db
+      - key: CLIENT_URL
+        value: https://spontaneous-bubblegum-13d239.netlify.app
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
