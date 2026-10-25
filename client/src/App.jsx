@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import readXlsxFile from 'read-excel-file/browser';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
+const API = import.meta.env.VITE_API_URL || (import.meta.env.PROD
+  ? 'https://oc-school-api-marco.onrender.com/api'
+  : 'http://localhost:4000/api');
 const importHeaders = {
   name: new Set(['name', 'student', 'student name', 'student_name', 'اسم الطالب', 'الاسم', 'الاسم الكامل']),
   grade: new Set(['grade', 'grade level', 'grade_level', 'class', 'المرحلة', 'الصف', 'الشعبة']),
