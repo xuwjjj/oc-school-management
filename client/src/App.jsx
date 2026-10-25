@@ -198,7 +198,10 @@ function App() {
     event.preventDefault();
     setLoginMessage('');
     if (isLoggingIn) return;
-    if (!form.username.trim() || !form.password) {
+    const submitted = new FormData(event.currentTarget);
+    const username = String(submitted.get('username') || '').trim();
+    const password = String(submitted.get('password') || '');
+    if (!username || !password) {
       setLoginMessage('أدخل اسم المستخدم وكلمة المرور للمتابعة.');
       return;
     }
@@ -208,7 +211,7 @@ function App() {
       const res = await fetch(`${API}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: form.username.trim(), password: form.password })
+        body: JSON.stringify({ username, password })
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -1079,6 +1082,7 @@ function App() {
               <div className="login-field">
                 <label>{authMode === 'student' ? 'اسم المستخدم أو البريد الإلكتروني' : 'اسم المستخدم'}</label>
                 <input
+                  name="username"
                   value={form.username}
                   onChange={(e) => updateForm('username', e.target.value)}
                   placeholder={authMode === 'student' ? 'student@school.local' : 'admin'}
@@ -1089,6 +1093,7 @@ function App() {
               <div className="login-field">
                 <label>كلمة المرور</label>
                 <input
+                  name="password"
                   type="password"
                   value={form.password}
                   onChange={(e) => updateForm('password', e.target.value)}
