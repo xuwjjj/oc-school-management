@@ -196,6 +196,10 @@ app.post('/api/auth/register', registerLimiter, (req, res) => {
   if (!cleanName || !cleanUsername || !cleanEmail || !password) {
     return res.status(400).json({ success: false, message: 'الاسم واسم المستخدم والبريد وكلمة المرور مطلوبة' });
   }
+  const nameParts = cleanName.split(/\s+/u);
+  if (nameParts.length < 3 || nameParts.length > 4 || nameParts.some((part) => !/^[\p{L}\p{M}'’-]+$/u.test(part))) {
+    return res.status(400).json({ success: false, message: 'اكتب الاسم الثلاثي أو الرباعي باستخدام الحروف فقط' });
+  }
   if (!/^[\p{L}\p{N}_.-]{3,32}$/u.test(cleanUsername)) {
     return res.status(400).json({ success: false, message: 'اسم المستخدم يجب أن يكون بين 3 و32 حرفاً بدون مسافات' });
   }
@@ -317,6 +321,51 @@ app.get('/api/students', requireAuth, requireRole('admin', 'teacher'), (req, res
       FROM students ORDER BY created_at DESC
     `);
   res.json({ success: true, students: rows });
+});
+
+app.get('/api/students/export.csv', requireAuth, requireRole('admin'), (req, res) => {
+  const columns = [
+    ['name', 'الاسم الكامل'],
+    ['grade_level', 'الصف الدراسي'],
+    ['section', 'الشعبة'],
+    ['status', 'الحالة'],
+    ['gender', 'الجنس'],
+    ['birth_date', 'تاريخ الميلاد'],
+    ['national_id', 'رقم البطاقة الوطنية'],
+    ['nationality', 'الجنسية'],
+    ['mother_name', 'اسم الأم'],
+    ['guardian_name', 'اسم ولي الأمر'],
+    ['guardian_phone', 'هاتف ولي الأمر'],
+    ['phone', 'هاتف الطالب'],
+    ['mother_tongue', 'اللغة الأم'],
+    ['study_language', 'لغة الدراسة'],
+    ['blood_type', 'فئة الدم'],
+    ['religion', 'الديانة'],
+    ['id_issue_country', 'بلد إصدار البطاقة'],
+    ['id_issue_authority', 'جهة إصدار البطاقة'],
+    ['id_issue_date', 'تاريخ إصدار البطاقة'],
+    ['city', 'المدينة'],
+    ['district', 'القضاء أو المنطقة'],
+    ['neighborhood', 'الحي'],
+    ['alley', 'الزقاق'],
+    ['landmark', 'أقرب نقطة دالة'],
+    ['special_needs', 'الاحتياجات الخاصة'],
+    ['living_standard', 'المستوى المعيشي'],
+    ['social_welfare', 'الرعاية الاجتماعية'],
+    ['notes', 'ملاحظات'],
+    ['created_at', 'تاريخ التسجيل']
+  ];
+  const students = dbAll(`SELECT ${columns.map(([key]) => key).join(', ')} FROM students ORDER BY created_at DESC`);
+  const escapeCell = (value) => {
+    let text = String(value ?? '');
+    if (/^[\s]*[=+@\-\t\r]/u.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+  };
+  const csv = [columns.map(([, label]) => escapeCell(label)).join(','), ...students.map((student) => columns.map(([key]) => escapeCell(student[key])).join(','))].join('\r\n');
+  const filename = `student-registrations-${new Date().toISOString().slice(0, 10)}.csv`;
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(`\uFEFF${csv}`);
 });
 
 app.post('/api/students', requireAuth, requireRole('admin', 'teacher'), (req, res) => {

@@ -285,6 +285,28 @@ function App() {
     setPage('dashboard');
   };
 
+  const downloadStudentRegistrations = async () => {
+    try {
+      const response = await fetch(`${API}/students/export.csv`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) {
+        alert('تعذر تنزيل ملف الطلاب. تأكد من صلاحية حساب المشرف.');
+        return;
+      }
+      const fileUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = fileUrl;
+      link.download = `student-registrations-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(fileUrl);
+    } catch {
+      alert('تعذر الاتصال بالخادم لتنزيل ملف الطلاب.');
+    }
+  };
+
   const onCreatePost = async (event) => {
     event.preventDefault();
     const data = await fetchJson('/posts', {
@@ -523,7 +545,7 @@ function App() {
         <h3>أولاً: معلومات الطالب</h3>
         <div className="enroll-student-body">
           <div className="enroll-grid">
-            <label>الاسم الرباعي واللقب<input value={form[nameKey]} onChange={(e) => updateForm(nameKey, e.target.value)} required /></label>
+            <label>الاسم الثلاثي أو الرباعي<input value={form[nameKey]} onChange={(e) => updateForm(nameKey, e.target.value)} placeholder="مثال: أحمد علي محمد حسن" maxLength={100} required /></label>
             <label>اسم الأم الثلاثي<input value={form.motherName} onChange={(e) => updateForm('motherName', e.target.value)} /></label>
             <label>تاريخ التولد<input type="date" value={form.birthDate} onChange={(e) => updateForm('birthDate', e.target.value)} /></label>
             <fieldset className="choice-row inline-choice">
@@ -728,6 +750,15 @@ function App() {
             >تحميل نموذج CSV</a>
           </div>
           {importMessage && <p className="import-message" role="status">{importMessage}</p>}
+        </section>
+      )}
+      {isAdmin && (
+        <section className="student-import-box">
+          <div>
+            <h4>ملف تسجيلات الطلاب</h4>
+            <p>نزّل بيانات الطلاب المسجلين بملف CSV منفصل، ويمكن فتحه في Excel.</p>
+          </div>
+          <button type="button" className="template-download" onClick={downloadStudentRegistrations}>⬇ تنزيل ملف الطلاب</button>
         </section>
       )}
       <form onSubmit={handleCreateStudent} className="module-form enrollment-form">
