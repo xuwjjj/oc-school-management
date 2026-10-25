@@ -38,6 +38,8 @@ function App() {
   const [user, setUser] = useState(null);
   const [page, setPage] = useState('login');
   const [authMode, setAuthMode] = useState('admin');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [loginMessage, setLoginMessage] = useState('');
   const [section, setSection] = useState('dashboard');
   const [tab, setTab] = useState('public');
   const [posts, setPosts] = useState([]);
@@ -194,22 +196,37 @@ function App() {
 
   const onLogin = async (event) => {
     event.preventDefault();
-    const res = await fetch(`${API}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: form.username, password: form.password })
-    });
-    const data = await res.json();
-    if (!data.success) {
-      alert(data.message || 'Login failed');
+    setLoginMessage('');
+    if (isLoggingIn) return;
+    if (!form.username.trim() || !form.password) {
+      setLoginMessage('أدخل اسم المستخدم وكلمة المرور للمتابعة.');
       return;
     }
-    localStorage.setItem('oc_school_token', data.token);
-    setToken(data.token);
-    setUser(data.user);
-    setTab('public');
-    setSection(data.user.role === 'student' ? 'forum' : 'dashboard');
-    setPage('dashboard');
+
+    setIsLoggingIn(true);
+    try {
+      const res = await fetch(`${API}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: form.username.trim(), password: form.password })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setLoginMessage(data.message || 'تعذر تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى.');
+        return;
+      }
+
+      localStorage.setItem('oc_school_token', data.token);
+      setToken(data.token);
+      setUser(data.user);
+      setTab('public');
+      setSection(data.user.role === 'student' ? 'forum' : 'dashboard');
+      setPage('dashboard');
+    } catch {
+      setLoginMessage('تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت وحاول مرة أخرى.');
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
   const onRegister = async (event) => {
@@ -1058,7 +1075,7 @@ function App() {
           </div>
 
           {page === 'login' ? (
-            <form onSubmit={onLogin} className="auth-form login-form">
+            <form onSubmit={onLogin} className="auth-form login-form" noValidate>
               <div className="login-field">
                 <label>{authMode === 'student' ? 'اسم المستخدم أو البريد الإلكتروني' : 'اسم المستخدم'}</label>
                 <input
@@ -1080,9 +1097,10 @@ function App() {
                   required
                 />
               </div>
-              <button type="submit" className="login-btn">
-                {authMode === 'student' ? 'تسجيل دخول كطالب' : 'تسجيل دخول كمسؤول'}
+              <button type="submit" className="login-btn" disabled={isLoggingIn}>
+                {isLoggingIn ? 'جارٍ التحقق...' : authMode === 'student' ? 'تسجيل دخول كطالب' : 'تسجيل دخول كمسؤول'}
               </button>
+              {loginMessage && <p className="login-message" role="alert">{loginMessage}</p>}
             </form>
           ) : (
             <form onSubmit={onRegister} className="auth-form enrollment-form">
