@@ -8,7 +8,10 @@ const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32) {
   throw new Error('JWT_SECRET must be configured with at least 32 characters');
 }
-const JWT_EXPIRES_IN = '7d';
+if (process.env.NODE_ENV === 'production' && /change_me|example|placeholder/i.test(JWT_SECRET)) {
+  throw new Error('JWT_SECRET must be replaced with a private random value in production');
+}
+const JWT_EXPIRES_IN = '8h';
 
 export function issueToken(user) {
   return jwt.sign({ id: user.id, role: user.role, username: user.username, name: user.name }, JWT_SECRET, {

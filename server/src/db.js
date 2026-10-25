@@ -201,8 +201,12 @@ if (Boolean(adminUsername) !== Boolean(adminPassword)) {
   throw new Error('ADMIN_USERNAME and ADMIN_PASSWORD must both be configured');
 }
 
-if (adminPassword && (adminPassword.length < 8 || !/[A-Za-z]/.test(adminPassword) || !/[0-9]/.test(adminPassword))) {
-  console.warn('⚠️ تحذير أمني: كلمة مرور المشرف ضعيفة. استخدم 8 أحرف على الأقل مع حرف ورقم.');
+if (adminPassword && (adminPassword.length < 12 || !/[A-Za-z]/.test(adminPassword) || !/[0-9]/.test(adminPassword))) {
+  console.warn('⚠️ تحذير أمني: كلمة مرور المشرف ضعيفة. استخدم 12 حرفاً على الأقل مع حرف ورقم.');
+}
+if (process.env.NODE_ENV === 'production' && (!adminUsername || !adminPassword || adminPassword.length < 12 ||
+    !/[A-Za-z]/.test(adminPassword) || !/[0-9]/.test(adminPassword) || /change_me|password|admin123/i.test(adminPassword))) {
+  throw new Error('Production requires configured admin credentials and a strong password of at least 12 characters');
 }
 
 if (adminUsername && adminPassword) {

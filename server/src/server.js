@@ -9,7 +9,7 @@ import { issueToken, verifyToken, comparePassword, createUser, findUserByUsernam
 dotenv.config();
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+const isProduction = process.env.NODE_ENV === 'production';
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -24,16 +24,36 @@ const allowedOrigins = new Set(
     .filter(Boolean)
 );
 
+if (isProduction && [...allowedOrigins].some((origin) => {
+  try { return new URL(origin).protocol !== 'https:'; } catch { return true; }
+})) {
+  throw new Error('Production CLIENT_URL and ALLOWED_ORIGINS must use HTTPS');
+}
+
 const isLocalOrigin = (origin) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
-    if (allowedOrigins.has(origin) || isLocalOrigin(origin)) return callback(null, true);
+    if (allowedOrigins.has(origin) || (!isProduction && isLocalOrigin(origin))) return callback(null, true);
     return callback(null, false);
   },
   credentials: true
 }));
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('Pragma', 'no-cache');
+  next();
+});
+
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'طلبات كثيرة، حاول بعد قليل.' }
+});
+app.use('/api', apiLimiter);
 app.use(express.json({ limit: '1mb' }));
 
 const authLimiter = rateLimit({
@@ -61,31 +81,9 @@ const registerLimiter = rateLimit({
   message: { success: false, message: 'تم إنشاء عدة حسابات من هذا الجهاز، حاول لاحقاً.' }
 });
 
-const failedLogins = new Map();
-const MAX_ATTEMPTS = 5;
-const LOCK_MS = 15 * 60 * 1000;
-
-function isLocked(username) {
-  const entry = failedLogins.get(username);
-  if (!entry) return false;
-  if (Date.now() > entry.until) {
-    failedLogins.delete(username);
-    return false;
-  }
-  return entry.count >= MAX_ATTEMPTS;
-}
-
-function registerFailure(username) {
-  if (failedLogins.size > 5000) failedLogins.clear();
-  const entry = failedLogins.get(username) || { count: 0, until: 0 };
-  entry.count += 1;
-  entry.until = Date.now() + LOCK_MS;
-  failedLogins.set(username, entry);
-}
-
 function validatePassword(password) {
   if (typeof password !== 'string') return 'كلمة المرور غير صالحة';
-  if (password.length < 8) return 'كلمة المرور يجب أن تكون 8 أحرف على الأقل';
+  if (password.length < 12) return 'كلمة المرور يجب أن تكون 12 حرفاً على الأقل';
   if (password.length > 128) return 'كلمة المرور طويلة جداً';
   if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
     return 'كلمة المرور يجب أن تحتوي حرفاً ورقماً على الأقل';
@@ -105,6 +103,24 @@ function normalizePhoto(photo) {
   if (!match || !PHOTO_TYPES.has(match[1].toLowerCase())) return '';
   if (photo.length > 800000) return '';
   return photo;
+}
+
+function validatePostMedia(mediaType, mediaUrl) {
+  if (!['text', 'image', 'video'].includes(mediaType)) return 'Media type is invalid';
+  if (mediaType === 'text' || !mediaUrl) return null;
+  if (typeof mediaUrl !== 'string' || mediaUrl.length > 2048) return 'Media URL is invalid';
+  try {
+    const parsed = new URL(mediaUrl);
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    const isIpAddress = /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':');
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || isIpAddress ||
+        hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
+      return 'Media URL must be a public HTTPS address';
+    }
+  } catch {
+    return 'Media URL is invalid';
+  }
+  return null;
 }
 
 function getAuthUser(req) {
@@ -249,22 +265,14 @@ app.post('/api/auth/login', loginLimiter, (req, res) => {
     return res.status(400).json({ success: false, message: 'اسم المستخدم وكلمة المرور مطلوبان' });
   }
 
-  const attemptKey = identifier.toLowerCase();
-  if (isLocked(attemptKey)) {
-    return res.status(429).json({ success: false, message: 'الحساب مقفل مؤقتاً بعد محاولات فاشلة. حاول بعد 15 دقيقة.' });
-  }
-
   let user = findUserByUsername(identifier);
   if (!user && identifier.includes('@')) {
     user = findUserByEmail(identifier);
   }
 
   if (!user || !user.password_hash || !comparePassword(password, user.password_hash)) {
-    registerFailure(attemptKey);
     return res.status(401).json({ success: false, message: 'بيانات الدخول غير صحيحة' });
   }
-
-  failedLogins.delete(attemptKey);
 
   const token = issueToken(user);
   return res.json({ success: true, token, user: { id: user.id, name: user.name, username: user.username, email: user.email, role: user.role } });
@@ -293,7 +301,7 @@ app.get('/api/dashboard/overview', requireAuth, requireRole('admin', 'teacher'),
     presentCount: (attendanceSnapshot.find(row => row.status === 'present') || { total: 0 }).total,
     absentCount: (attendanceSnapshot.find(row => row.status === 'absent') || { total: 0 }).total,
     lateCount: (attendanceSnapshot.find(row => row.status === 'late') || { total: 0 }).total,
-    latestStudents: dbAll('SELECT * FROM students ORDER BY created_at DESC LIMIT 5'),
+    latestStudents: dbAll('SELECT id, name, grade_level, status, created_at FROM students ORDER BY created_at DESC LIMIT 5'),
     upcomingExams: dbAll('SELECT * FROM exams ORDER BY exam_date DESC LIMIT 5')
   };
 
@@ -301,7 +309,13 @@ app.get('/api/dashboard/overview', requireAuth, requireRole('admin', 'teacher'),
 });
 
 app.get('/api/students', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
-  const rows = dbAll('SELECT * FROM students ORDER BY created_at DESC');
+  const rows = req.user.role === 'admin'
+    ? dbAll('SELECT * FROM students ORDER BY created_at DESC')
+    : dbAll(`
+      SELECT id, name, grade_level, guardian_name, status, created_at,
+             gender, phone, city, section, photo
+      FROM students ORDER BY created_at DESC
+    `);
   res.json({ success: true, students: rows });
 });
 
@@ -584,31 +598,32 @@ app.get('/api/reports', requireAuth, requireRole('admin', 'teacher'), (req, res)
 });
 
 app.get('/api/posts', requireAuth, (req, res) => {
+  const canReadStaffPosts = req.user.role === 'admin' || req.user.role === 'teacher';
   const rows = dbAll(`
     SELECT * FROM posts
     WHERE visibility = 'public'
        OR (visibility = 'private' AND ?) = 1
-       OR visibility = 'teachers'
+       OR (visibility = 'teachers' AND ?) = 1
     ORDER BY created_at DESC
-  `, [req.user.role === 'admin' || req.user.role === 'teacher' ? 1 : 0]);
+  `, [canReadStaffPosts ? 1 : 0, canReadStaffPosts ? 1 : 0]);
 
   res.json({ success: true, posts: rows });
 });
 
 app.post('/api/posts', authLimiter, requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const { title, text, mediaType, mediaUrl, visibility = 'public' } = req.body || {};
-  if (!title || !text) {
+  if (typeof title !== 'string' || !title.trim() || title.length > 160 || typeof text !== 'string' || !text.trim() || text.length > 5000) {
     return res.status(400).json({ success: false, message: 'Title and text are required' });
   }
-
-  if ((visibility === 'private' || visibility === 'teachers') && req.user.role === 'student') {
-    return res.status(403).json({ success: false, message: 'You cannot post in this section' });
+  const mediaError = validatePostMedia(mediaType || 'text', mediaUrl);
+  if (mediaError || !['public', 'private', 'teachers'].includes(visibility)) {
+    return res.status(400).json({ success: false, message: mediaError || 'Post visibility is invalid' });
   }
 
   const result = db.prepare(`
     INSERT INTO posts (title, text, media_type, media_url, visibility, author_id, author_name)
     VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(title, text, mediaType || 'text', mediaType === 'text' ? null : (mediaUrl || ''), visibility, req.user.id, req.user.name);
+  `).run(title.trim(), text.trim(), mediaType || 'text', mediaType === 'text' ? null : (mediaUrl || null), visibility, req.user.id, req.user.name);
 
   db.save();
   const lastId = Number(result.lastInsertRowid ?? result.lastInsertId ?? 0);
@@ -624,13 +639,21 @@ app.put('/api/posts/:id', requireAuth, requireRole('admin', 'teacher'), (req, re
   }
 
   const { title, text, mediaType, mediaUrl, visibility } = req.body || {};
-  if (!title || !text) return res.status(400).json({ success: false, message: 'Title and text are required' });
+  if (typeof title !== 'string' || !title.trim() || title.length > 160 || typeof text !== 'string' || !text.trim() || text.length > 5000) {
+    return res.status(400).json({ success: false, message: 'Title and text are required' });
+  }
+  const nextVisibility = visibility || post.visibility;
+  const nextMediaType = mediaType || 'text';
+  const mediaError = validatePostMedia(nextMediaType, mediaUrl);
+  if (mediaError || !['public', 'private', 'teachers'].includes(nextVisibility)) {
+    return res.status(400).json({ success: false, message: mediaError || 'Post visibility is invalid' });
+  }
 
   db.prepare(`
     UPDATE posts
     SET title = ?, text = ?, media_type = ?, media_url = ?, visibility = ?
     WHERE id = ?
-  `).run(title, text, mediaType || 'text', mediaType === 'text' ? null : (mediaUrl || ''), visibility || post.visibility, req.params.id);
+  `).run(title.trim(), text.trim(), nextMediaType, nextMediaType === 'text' ? null : (mediaUrl || null), nextVisibility, req.params.id);
 
   db.save();
   res.json({ success: true, post: db.prepare('SELECT * FROM posts WHERE id = ?').get(req.params.id) });

@@ -365,6 +365,12 @@ function App() {
     const file = input.files?.[0];
     if (!file) return;
 
+    if (file.size > 5 * 1024 * 1024) {
+      setImportMessage('حجم الملف أكبر من الحد المسموح (5 ميغابايت)');
+      input.value = '';
+      return;
+    }
+
     setImportMessage('');
     setIsImporting(true);
     (async () => {
@@ -670,7 +676,7 @@ function App() {
             </div>
             <p>{post.text}</p>
             {post.media_type !== 'text' && post.media_url && (
-              post.media_type === 'image' ? <img src={post.media_url} alt={post.title} /> : <video controls src={post.media_url} />
+              post.media_type === 'image' ? <img src={post.media_url} alt={post.title} referrerPolicy="no-referrer" loading="lazy" /> : <video controls src={post.media_url} referrerPolicy="no-referrer" />
             )}
             <small>بواسطة: {post.author_name} • {new Date(post.created_at).toLocaleDateString('ar-IQ')}</small>
           </article>
@@ -1085,7 +1091,7 @@ function App() {
                 <div className="enroll-grid">
                   <label>اسم المستخدم<input value={form.username} onChange={(e) => updateForm('username', e.target.value)} required /></label>
                   <label>البريد الإلكتروني<input type="email" value={form.email} onChange={(e) => updateForm('email', e.target.value)} required /></label>
-                  <label className="full">كلمة المرور<input type="password" value={form.password} onChange={(e) => updateForm('password', e.target.value)} required minLength={8} pattern="(?=.*[A-Za-z])(?=.*\d).{8,}" title="8 أحرف على الأقل وتحتوي حرفاً ورقماً" placeholder="8 أحرف على الأقل، تحتوي حرفاً ورقماً" /></label>
+                  <label className="full">كلمة المرور<input type="password" value={form.password} onChange={(e) => updateForm('password', e.target.value)} required minLength={12} maxLength={128} pattern="(?=.*[A-Za-z])(?=.*\d).{12,}" title="12 حرفاً على الأقل وتحتوي حرفاً ورقماً" placeholder="12 حرفاً على الأقل، تحتوي حرفاً ورقماً" /></label>
                 </div>
               </section>
 
