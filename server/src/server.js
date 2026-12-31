@@ -541,25 +541,113 @@ app.post('/api/students/import', requireAuth, requireRole('admin', 'teacher'), (
 });
 
 app.put('/api/students/:id', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
-  const { name, grade_level, guardian_name, guardian_phone, status } = req.body || {};
-  if (!name || !grade_level) {
-    return res.status(400).json({ success: false, message: 'اسم الطالب والصف مطلوبان' });
+  const studentId = Number(req.params.id);
+  if (!Number.isSafeInteger(studentId) || studentId < 1) {
+    return res.status(400).json({ success: false, message: 'رقم الطالب غير صالح' });
   }
 
-  db.prepare(`
-    UPDATE students
-    SET name = ?, grade_level = ?, guardian_name = ?, guardian_phone = ?, status = ?
-    WHERE id = ?
-  `).run(name, grade_level, guardian_name || '', guardian_phone || '', status || 'active', req.params.id);
+  const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
+  if (!existing) {
+    return res.status(404).json({ success: false, message: 'الطالب غير موجود' });
+  }
+
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    return res.status(400).json({ success: false, message: 'بيانات التعديل غير صالحة' });
+  }
+  const body = req.body;
+  const { name, grade_level, guardian_name, guardian_phone, status } = body;
+  const registrationFields = [
+    'name', 'grade_level', 'guardian_name', 'guardian_phone', 'status', 'mother_name', 'birth_date',
+    'gender', 'national_id', 'id_issue_country', 'id_issue_authority', 'id_issue_date', 'nationality',
+    'mother_tongue', 'blood_type', 'religion', 'phone', 'study_language', 'section', 'photo',
+    'special_needs', 'city', 'district', 'neighborhood', 'alley', 'landmark', 'living_standard',
+    'social_welfare', 'notes'
+  ];
+  const allowedFields = req.user.role === 'admin'
+    ? registrationFields
+    : ['name', 'grade_level', 'guardian_name', 'guardian_phone', 'status'];
+  if (!Object.keys(body).length || Object.keys(body).some((field) => !allowedFields.includes(field))) {
+    return res.status(400).json({ success: false, message: 'الحقول المرسلة للتعديل غير صالحة' });
+  }
+
+  if (req.user.role === 'admin') {
+    const maxLengths = {
+      name: 160, grade_level: 100, guardian_name: 160, guardian_phone: 40, status: 20, mother_name: 160,
+      birth_date: 10, gender: 20, national_id: 100, id_issue_country: 100, id_issue_authority: 160,
+      id_issue_date: 10, nationality: 100, mother_tongue: 100, blood_type: 20, religion: 100,
+      phone: 40, study_language: 100, section: 80, photo: 800000, special_needs: 500, city: 100,
+      district: 120, neighborhood: 120, alley: 120, landmark: 200, living_standard: 40,
+      social_welfare: 40, notes: 2000
+    };
+    const values = {};
+    for (const field of registrationFields) {
+      const value = body[field] === undefined ? (existing[field] ?? '') : body[field];
+      if (typeof value !== 'string' && value !== null) {
+        return res.status(400).json({ success: false, message: `قيمة حقل ${field} غير صالحة` });
+      }
+      const normalized = typeof value === 'string' ? value.trim() : '';
+      if (normalized.length > maxLengths[field]) {
+        return res.status(400).json({ success: false, message: 'تجاوز أحد الحقول الحد المسموح لطوله' });
+      }
+      values[field] = normalized;
+    }
+    if (!values.name || !values.grade_level) {
+      return res.status(400).json({ success: false, message: 'اسم الطالب والصف مطلوبان' });
+    }
+    if (!['active', 'inactive', 'pending'].includes(values.status)) {
+      return res.status(400).json({ success: false, message: 'حالة التسجيل غير صالحة' });
+    }
+    for (const field of ['birth_date', 'id_issue_date']) {
+      const value = values[field];
+      if (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)) || new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) !== value)) {
+        return res.status(400).json({ success: false, message: 'أحد التواريخ غير صالح' });
+      }
+    }
+    if (values.photo) {
+      const normalizedPhoto = normalizePhoto(values.photo);
+      if (!normalizedPhoto) return res.status(400).json({ success: false, message: 'صيغة صورة الطالب أو حجمها غير صالح' });
+      values.photo = normalizedPhoto;
+    }
+
+    try {
+      db.prepare(`UPDATE students SET ${registrationFields.map((field) => `${field} = ?`).join(', ')} WHERE id = ?`)
+        .run(...registrationFields.map((field) => values[field]), studentId);
+      if (existing.user_id && values.name !== existing.name) {
+        db.prepare("UPDATE users SET name = ? WHERE id = ? AND role = 'student'").run(values.name, existing.user_id);
+      }
+    } catch (error) {
+      if (/UNIQUE constraint failed: students\.national_id/i.test(error.message)) {
+        return res.status(409).json({ success: false, message: 'رقم البطاقة الوطنية مسجل لطالب آخر' });
+      }
+      console.error('Student registration update failed:', error);
+      return res.status(500).json({ success: false, message: 'تعذر حفظ بيانات التسجيل' });
+    }
+  } else {
+    if (typeof name !== 'string' || typeof grade_level !== 'string' || !name.trim() || !grade_level.trim()) {
+      return res.status(400).json({ success: false, message: 'اسم الطالب والصف مطلوبان' });
+    }
+    if (name.trim().length > 160 || grade_level.trim().length > 100 ||
+        (guardian_name != null && (typeof guardian_name !== 'string' || guardian_name.length > 160)) ||
+        (guardian_phone != null && (typeof guardian_phone !== 'string' || guardian_phone.length > 40)) ||
+        (status !== undefined && !['active', 'inactive', 'pending'].includes(status))) {
+      return res.status(400).json({ success: false, message: 'بيانات الطالب غير صالحة' });
+    }
+
+    db.prepare(`
+      UPDATE students
+      SET name = ?, grade_level = ?, guardian_name = ?, guardian_phone = ?, status = ?
+      WHERE id = ?
+    `).run(name.trim(), grade_level.trim(), guardian_name?.trim() || '', guardian_phone?.trim() || '', status || 'active', studentId);
+  }
 
   db.save();
   const student = req.user.role === 'admin'
-    ? db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.id)
+    ? db.prepare('SELECT * FROM students WHERE id = ?').get(studentId)
     : db.prepare(`
       SELECT id, name, grade_level, guardian_name, status, created_at,
              gender, phone, city, section, photo
       FROM students WHERE id = ?
-    `).get(req.params.id);
+    `).get(studentId);
   res.json({ success: true, student });
 });
 

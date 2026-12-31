@@ -37,6 +37,52 @@ function mapStudentRows(rows) {
 
 class ImportInputError extends Error {}
 
+const studentEditGroups = [
+  {
+    title: 'معلومات الطالب',
+    fields: [
+      { key: 'name', label: 'اسم الطالب', required: true, maxLength: 160 },
+      { key: 'mother_name', label: 'اسم الأم', maxLength: 160 },
+      { key: 'birth_date', label: 'تاريخ الميلاد', type: 'date' },
+      { key: 'gender', label: 'الجنس', type: 'select', options: ['', 'ذكر', 'أنثى'] },
+      { key: 'national_id', label: 'رقم البطاقة الوطنية', maxLength: 100 },
+      { key: 'id_issue_country', label: 'بلد الإصدار', maxLength: 100 },
+      { key: 'id_issue_authority', label: 'جهة الإصدار', maxLength: 160 },
+      { key: 'id_issue_date', label: 'تاريخ الإصدار', type: 'date' }
+    ]
+  },
+  {
+    title: 'الدراسة والتواصل',
+    fields: [
+      { key: 'grade_level', label: 'الصف الدراسي', required: true, maxLength: 100 },
+      { key: 'section', label: 'الشعبة', maxLength: 80 },
+      { key: 'status', label: 'حالة التسجيل', type: 'select', options: [['active', 'نشط'], ['inactive', 'غير نشط'], ['pending', 'قيد الانتظار']] },
+      { key: 'guardian_name', label: 'اسم ولي الأمر', maxLength: 160 },
+      { key: 'guardian_phone', label: 'هاتف ولي الأمر', type: 'tel', maxLength: 40 },
+      { key: 'phone', label: 'هاتف الطالب', type: 'tel', maxLength: 40 },
+      { key: 'nationality', label: 'الجنسية', maxLength: 100 },
+      { key: 'mother_tongue', label: 'اللغة الأم', maxLength: 100 },
+      { key: 'study_language', label: 'لغة الدراسة', maxLength: 100 },
+      { key: 'blood_type', label: 'فئة الدم', maxLength: 20 },
+      { key: 'religion', label: 'الديانة', maxLength: 100 }
+    ]
+  },
+  {
+    title: 'العنوان والرعاية',
+    fields: [
+      { key: 'city', label: 'المدينة', maxLength: 100 },
+      { key: 'district', label: 'الحي', maxLength: 120 },
+      { key: 'neighborhood', label: 'المحلة', maxLength: 120 },
+      { key: 'alley', label: 'الزقاق', maxLength: 120 },
+      { key: 'landmark', label: 'أقرب نقطة دالة', maxLength: 200 },
+      { key: 'special_needs', label: 'الاحتياجات الخاصة', maxLength: 500 },
+      { key: 'living_standard', label: 'المستوى المعيشي', type: 'select', options: ['', 'تحت الفقر', 'الفقيرة', 'المتوسطة', 'العليا'] },
+      { key: 'social_welfare', label: 'منحة الرعاية الاجتماعية', type: 'select', options: ['', 'نعم', 'لا'] },
+      { key: 'notes', label: 'ملاحظات', type: 'textarea', full: true, maxLength: 2000 }
+    ]
+  }
+];
+
 function App() {
   const [token, setToken] = useState(localStorage.getItem('oc_school_token') || '');
   const [user, setUser] = useState(null);
@@ -48,6 +94,7 @@ function App() {
   const [tab, setTab] = useState('public');
   const [posts, setPosts] = useState([]);
   const [students, setStudents] = useState([]);
+  const [studentSearch, setStudentSearch] = useState('');
   const [attendance, setAttendance] = useState([]);
   const [grades, setGrades] = useState([]);
   const [staff, setStaff] = useState([]);
@@ -64,6 +111,9 @@ function App() {
   });
   const [importMessage, setImportMessage] = useState('');
   const [isImporting, setIsImporting] = useState(false);
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [editMessage, setEditMessage] = useState('');
+  const [isSavingStudent, setIsSavingStudent] = useState(false);
   const [attendanceSearch, setAttendanceSearch] = useState('');
   const [form, setForm] = useState({
     name: '', username: '', email: '', password: '', title: '', text: '', visibility: 'public', mediaType: 'text', mediaUrl: '',
@@ -79,6 +129,94 @@ function App() {
   });
 
   const updateForm = (field, value) => setForm((current) => ({ ...current, [field]: value }));
+
+  useEffect(() => {
+    if (!editingStudent) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape' && !isSavingStudent) setEditingStudent(null);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [editingStudent, isSavingStudent]);
+
+  const openStudentEditor = (student) => {
+    if (!isAdmin) return;
+    setEditMessage('');
+    setEditingStudent({ ...student });
+  };
+
+  const updateEditedStudent = (field, value) => {
+    setEditingStudent((current) => current ? { ...current, [field]: value } : current);
+  };
+
+  const readEditedStudentPhoto = (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setEditMessage('اختر ملف صورة بصيغة JPG أو PNG.');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setEditMessage('حجم الصورة كبير. الحد الأقصى 8 ميغابايت.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const scale = Math.min(1, 512 / Math.max(image.width, image.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) {
+          setEditMessage('تعذر تجهيز الصورة، جرّب صورة أخرى.');
+          return;
+        }
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        updateEditedStudent('photo', canvas.toDataURL('image/jpeg', 0.82));
+        setEditMessage('');
+      };
+      image.onerror = () => setEditMessage('تعذر قراءة الصورة، جرّب صورة أخرى.');
+      image.src = String(reader.result);
+    };
+    reader.onerror = () => setEditMessage('تعذر قراءة الملف.');
+    reader.readAsDataURL(file);
+  };
+
+  const saveEditedStudent = async (event) => {
+    event.preventDefault();
+    if (!isAdmin || !editingStudent || isSavingStudent) return;
+    const payload = Object.fromEntries(
+      studentEditGroups.flatMap((group) => group.fields.map(({ key }) => [key, String(editingStudent[key] ?? '')]))
+    );
+    payload.photo = String(editingStudent.photo ?? '');
+    if (!payload.name.trim() || !payload.grade_level.trim()) {
+      setEditMessage('اسم الطالب والصف الدراسي مطلوبان.');
+      return;
+    }
+    setIsSavingStudent(true);
+    setEditMessage('');
+    const data = await fetchJson(`/students/${editingStudent.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    setIsSavingStudent(false);
+    if (!data.success) {
+      setEditMessage(data.message || 'تعذر حفظ بيانات الطالب. حاول مرة أخرى.');
+      return;
+    }
+    setStudents((current) => current.map((student) => student.id === data.student.id ? data.student : student));
+    if (data.student.user_id && user?.id === data.student.user_id) {
+      setUser((current) => current ? { ...current, name: data.student.name } : current);
+    }
+    setEditingStudent(null);
+  };
 
   const readStudentPhoto = (event) => {
     const input = event.currentTarget;
@@ -422,6 +560,12 @@ function App() {
     });
     refreshData();
   };
+
+  const filteredStudents = students.filter((student) =>
+    `${student.name} ${student.grade_level} ${student.section || ''} ${student.guardian_name || ''}`
+      .toLocaleLowerCase('ar')
+      .includes(studentSearch.trim().toLocaleLowerCase('ar'))
+  );
 
   const handleImportStudents = (event) => {
     const input = event.currentTarget;
@@ -801,26 +945,112 @@ function App() {
         <button type="submit">إضافة طالب</button>
       </form>
 
-      <table className="data-table">
-        <thead>
-          <tr><th>الصورة</th><th>الاسم</th><th>الجنس</th><th>المدينة</th><th>الصف</th><th>الشعبة</th><th>الهاتف</th><th>ولي الأمر</th><th>الحالة</th></tr>
-        </thead>
-        <tbody>
-          {students.map((student) => (
-            <tr key={student.id}>
-              <td>{student.photo ? <img className="student-avatar" src={student.photo} alt={student.name} /> : <span className="student-avatar empty">—</span>}</td>
-              <td>{student.name}</td>
-              <td>{student.gender || '-'}</td>
-              <td>{student.city || '-'}</td>
-              <td>{student.grade_level}</td>
-              <td>{student.section || '-'}</td>
-              <td>{student.phone || '-'}</td>
-              <td>{student.guardian_name || '-'}</td>
-              <td>{student.status}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <section className="student-list-panel" aria-labelledby="student-list-title">
+        <div className="student-list-toolbar">
+          <div className="student-list-heading">
+            <h4 id="student-list-title">سجل الطلاب</h4>
+            <span>{filteredStudents.length} من {students.length} طالب</span>
+          </div>
+          <label className="student-search-field">
+            <span>بحث في السجل</span>
+            <input type="search" value={studentSearch} onChange={(event) => setStudentSearch(event.target.value)} placeholder="اسم الطالب، الصف، أو ولي الأمر" />
+          </label>
+        </div>
+        <div className="table-scroll student-table-scroll">
+          <table className="data-table student-table">
+            <thead>
+              <tr><th>الصورة</th><th>الاسم</th><th>الجنس</th><th>المدينة</th><th>الصف</th><th>الشعبة</th><th>الهاتف</th><th>ولي الأمر</th><th>الحالة</th>{isAdmin && <th>إجراءات</th>}</tr>
+            </thead>
+            <tbody>
+              {filteredStudents.length ? filteredStudents.map((student) => (
+                <tr key={student.id}>
+                  <td>{student.photo ? <img className="student-avatar" src={student.photo} alt="" loading="lazy" /> : <span className="student-avatar empty">{student.name?.slice(0, 1) || '—'}</span>}</td>
+                  <td className="student-name-cell">{student.name}</td>
+                  <td>{student.gender || '-'}</td>
+                  <td>{student.city || '-'}</td>
+                  <td>{student.grade_level}</td>
+                  <td>{student.section || '-'}</td>
+                  <td dir="ltr">{student.phone || '-'}</td>
+                  <td>{student.guardian_name || '-'}</td>
+                  <td><span className={`student-status status-${student.status}`}>{student.status === 'active' ? 'نشط' : student.status === 'inactive' ? 'غير نشط' : 'قيد الانتظار'}</span></td>
+                  {isAdmin && <td><button type="button" className="student-edit-button" onClick={() => openStudentEditor(student)}>تعديل البيانات</button></td>}
+                </tr>
+              )) : (
+                <tr><td className="student-empty-cell" colSpan={isAdmin ? 10 : 9}>{students.length ? 'لا توجد نتائج مطابقة للبحث' : 'لا توجد سجلات طلاب حتى الآن'}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+
+  const renderStudentEditor = () => editingStudent && isAdmin && (
+    <div className="student-editor-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget && !isSavingStudent) setEditingStudent(null);
+    }}>
+      <section className="student-editor" role="dialog" aria-modal="true" aria-labelledby="student-editor-title" dir="rtl">
+        <form onSubmit={saveEditedStudent}>
+          <header className="student-editor-header">
+            <div>
+              <span className="student-editor-kicker">سجل الطالب</span>
+              <h2 id="student-editor-title">تعديل بيانات التسجيل</h2>
+              <p>حدّث معلومات الطالب ثم احفظ التغييرات.</p>
+            </div>
+            <button type="button" className="student-editor-close" aria-label="إغلاق" onClick={() => setEditingStudent(null)} disabled={isSavingStudent}>×</button>
+          </header>
+          <div className="student-editor-body">
+            <div className="student-editor-profile">
+              {editingStudent.photo ? <img src={editingStudent.photo} alt="صورة الطالب" /> : <span aria-hidden="true">♟</span>}
+              <label className="photo-upload">
+                {editingStudent.photo ? 'تغيير الصورة' : 'إضافة صورة'}
+                <input type="file" accept="image/*" onChange={readEditedStudentPhoto} />
+              </label>
+              {editingStudent.photo && <button type="button" className="photo-remove" onClick={() => updateEditedStudent('photo', '')}>حذف الصورة</button>}
+            </div>
+            {studentEditGroups.map((group) => (
+              <section className="student-editor-group" key={group.title}>
+                <h3>{group.title}</h3>
+                <div className="student-editor-grid">
+                  {group.fields.map((field) => {
+                    const value = editingStudent[field.key] ?? '';
+                    return (
+                      <label className={field.full ? 'full' : ''} key={field.key}>
+                        {field.label}
+                        {field.type === 'textarea' ? (
+                          <textarea rows="3" maxLength={field.maxLength} value={value} onChange={(event) => updateEditedStudent(field.key, event.target.value)} />
+                        ) : field.type === 'select' ? (
+                          <select value={value} onChange={(event) => updateEditedStudent(field.key, event.target.value)}>
+                            {field.options.map((option) => {
+                              const optionValue = Array.isArray(option) ? option[0] : option;
+                              const optionLabel = Array.isArray(option) ? option[1] : (option || '— اختر —');
+                              return <option value={optionValue} key={optionValue}>{optionLabel}</option>;
+                            })}
+                          </select>
+                        ) : (
+                          <input
+                            type={field.type || 'text'}
+                            value={value}
+                            onChange={(event) => updateEditedStudent(field.key, event.target.value)}
+                            maxLength={field.maxLength}
+                            required={field.required}
+                            dir={field.type === 'tel' ? 'ltr' : undefined}
+                          />
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+            {editMessage && <p className="student-editor-message" role="alert">{editMessage}</p>}
+          </div>
+          <footer className="student-editor-actions">
+            <button type="button" className="student-editor-cancel" onClick={() => setEditingStudent(null)} disabled={isSavingStudent}>إلغاء</button>
+            <button type="submit" className="student-editor-save" disabled={isSavingStudent}>{isSavingStudent ? 'جارٍ الحفظ…' : 'حفظ التعديلات'}</button>
+          </footer>
+        </form>
+      </section>
     </div>
   );
 
@@ -1245,6 +1475,7 @@ function App() {
           </main>
         </div>
       )}
+      {renderStudentEditor()}
     </div>
   );
 }
