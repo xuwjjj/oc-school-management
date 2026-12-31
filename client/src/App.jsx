@@ -35,6 +35,8 @@ function mapStudentRows(rows) {
     });
 }
 
+class ImportInputError extends Error {}
+
 function App() {
   const [token, setToken] = useState(localStorage.getItem('oc_school_token') || '');
   const [user, setUser] = useState(null);
@@ -119,15 +121,31 @@ function App() {
   const isStudent = user?.role === 'student';
 
   const fetchJson = async (path, options = {}) => {
-    const res = await fetch(`${API}${path}`, {
-      ...options,
-      headers: {
-        ...(options.headers || {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
+    try {
+      const res = await fetch(`${API}${path}`, {
+        ...options,
+        headers: {
+          ...(options.headers || {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
+      });
+      const data = await res.json().catch(() => null);
+
+      if (res.status >= 500) {
+        return { success: false, status: res.status, message: 'حدث خطأ مؤقت. حاول مرة أخرى بعد قليل.' };
       }
-    });
-    const data = await res.json();
-    return data;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return { success: false, status: res.status, message: 'تعذر إكمال الطلب. حاول مرة أخرى.' };
+      }
+
+      return { ...data, status: res.status };
+    } catch {
+      return {
+        success: false,
+        status: 0,
+        message: 'تعذر الاتصال بالخادم. تحقق من الاتصال وحاول مرة أخرى.'
+      };
+    }
   };
 
   const refreshData = async () => {
@@ -158,18 +176,17 @@ function App() {
             setSection(d.user.role === 'student' ? 'forum' : 'dashboard');
             setTab('public');
             setPage('dashboard');
-          } else {
+          } else if (d.status === 401) {
             localStorage.removeItem('oc_school_token');
             setToken('');
             setUser(null);
             setPage('login');
+          } else {
+            setLoginMessage(d.message || 'تعذر تحميل بيانات الحساب. حاول مرة أخرى.');
           }
         })
         .catch(() => {
-          localStorage.removeItem('oc_school_token');
-          setToken('');
-          setUser(null);
-          setPage('login');
+          setLoginMessage('تعذر الاتصال بالخادم. تحقق من الاتصال وحاول مرة أخرى.');
         });
     }
   }, [token]);
@@ -210,13 +227,12 @@ function App() {
 
     setIsLoggingIn(true);
     try {
-      const res = await fetch(`${API}/auth/login`, {
+      const data = await fetchJson('/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+      if (!data.success) {
         setLoginMessage(data.message || 'تعذر تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى.');
         return;
       }
@@ -236,53 +252,56 @@ function App() {
 
   const onRegister = async (event) => {
     event.preventDefault();
-    const res = await fetch(`${API}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: form.name,
-        username: form.username,
-        email: form.email,
-        password: form.password,
-        role: 'student',
-        grade_level: form.gradeLevel,
-        mother_name: form.motherName,
-        birth_date: form.birthDate,
-        gender: form.gender,
-        national_id: form.nationalId,
-        id_issue_country: form.idIssueCountry,
-        id_issue_authority: form.idIssueAuthority,
-        id_issue_date: form.idIssueDate,
-        nationality: form.nationality,
-        mother_tongue: form.motherTongue,
-        blood_type: form.bloodType,
-        religion: form.religion,
-        phone: form.phone,
-        study_language: form.studyLanguage,
-        section: form.section,
-        photo: form.photo,
-        special_needs: form.specialNeeds,
-        city: form.city,
-        district: form.district,
-        neighborhood: form.neighborhood,
-        alley: form.alley,
-        landmark: form.landmark,
-        living_standard: form.livingStandard,
-        social_welfare: form.socialWelfare,
-        notes: form.notes
-      })
-    });
-    const data = await res.json();
-    if (!data.success) {
-      alert(data.message || 'Registration failed');
-      return;
+    try {
+      const data = await fetchJson('/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: form.name,
+          username: form.username,
+          email: form.email,
+          password: form.password,
+          role: 'student',
+          grade_level: form.gradeLevel,
+          mother_name: form.motherName,
+          birth_date: form.birthDate,
+          gender: form.gender,
+          national_id: form.nationalId,
+          id_issue_country: form.idIssueCountry,
+          id_issue_authority: form.idIssueAuthority,
+          id_issue_date: form.idIssueDate,
+          nationality: form.nationality,
+          mother_tongue: form.motherTongue,
+          blood_type: form.bloodType,
+          religion: form.religion,
+          phone: form.phone,
+          study_language: form.studyLanguage,
+          section: form.section,
+          photo: form.photo,
+          special_needs: form.specialNeeds,
+          city: form.city,
+          district: form.district,
+          neighborhood: form.neighborhood,
+          alley: form.alley,
+          landmark: form.landmark,
+          living_standard: form.livingStandard,
+          social_welfare: form.socialWelfare,
+          notes: form.notes
+        })
+      });
+      if (!data.success) {
+        alert(data.message || 'تعذر إنشاء الحساب. راجع البيانات وحاول مرة أخرى.');
+        return;
+      }
+      localStorage.setItem('oc_school_token', data.token);
+      setToken(data.token);
+      setUser(data.user);
+      setTab('public');
+      setSection('forum');
+      setPage('dashboard');
+    } catch {
+      alert('تعذر إنشاء الحساب الآن. حاول مرة أخرى بعد قليل.');
     }
-    localStorage.setItem('oc_school_token', data.token);
-    setToken(data.token);
-    setUser(data.user);
-    setTab('public');
-    setSection('forum');
-    setPage('dashboard');
   };
 
   const downloadStudentRegistrations = async () => {
@@ -321,7 +340,7 @@ function App() {
       })
     });
     if (!data.success) {
-      alert(data.message || 'Failed');
+      alert(data.message || 'تعذر نشر الإعلان. حاول مرة أخرى.');
       return;
     }
     setForm({ ...form, title: '', text: '', mediaUrl: '' });
@@ -366,7 +385,7 @@ function App() {
       })
     });
     if (!data.success) {
-      alert(data.message || 'Failed to create student');
+      alert(data.message || 'تعذر إضافة الطالب. حاول مرة أخرى.');
       return;
     }
     setForm({
@@ -427,12 +446,12 @@ function App() {
             : null;
 
         if (!rows) {
-          throw new Error('الصيغ المدعومة: CSV وTSV وTXT وExcel XLSX');
+          throw new ImportInputError('الصيغ المدعومة: CSV وTSV وTXT وExcel XLSX');
         }
 
         const importedRows = mapStudentRows(rows);
         if (!importedRows.length) {
-          throw new Error('لم نعثر على أسماء في الملف');
+          throw new ImportInputError('لم نعثر على أسماء في الملف');
         }
 
         const result = await fetchJson('/students/import', {
@@ -443,7 +462,9 @@ function App() {
         setImportMessage(result.message || 'تعذر استيراد الملف');
         if (result.success) await refreshData();
       } catch (error) {
-        setImportMessage(error.message || 'تعذر قراءة الملف');
+        setImportMessage(error instanceof ImportInputError
+          ? error.message
+          : 'تعذر قراءة الملف. تحقق من سلامته وحاول مرة أخرى.');
       } finally {
         setIsImporting(false);
         input.value = '';
@@ -468,7 +489,7 @@ function App() {
       })
     });
     if (!data.success) {
-      alert(data.message || 'Failed to save attendance');
+      alert(data.message || 'تعذر حفظ الحضور. حاول مرة أخرى.');
       return;
     }
     setForm({ ...form, attendanceStudentId: '', attendanceNotes: '', attendanceStatus: 'present' });
@@ -490,7 +511,7 @@ function App() {
       })
     });
     if (!data.success) {
-      alert(data.message || 'Failed to save grade');
+      alert(data.message || 'تعذر حفظ الدرجة. حاول مرة أخرى.');
       return;
     }
     setForm({ ...form, gradeStudentId: '', gradeSubject: '', gradeExamName: '', gradeScore: '', gradeMaxScore: '' });
@@ -511,7 +532,7 @@ function App() {
       })
     });
     if (!data.success) {
-      alert(data.message || 'Failed to create staff member');
+      alert(data.message || 'تعذر إضافة عضو الكادر. حاول مرة أخرى.');
       return;
     }
     setForm({ ...form, staffName: '', staffEmail: '', staffPhone: '', staffDepartment: '', staffRole: 'teacher' });
@@ -532,7 +553,7 @@ function App() {
       })
     });
     if (!data.success) {
-      alert(data.message || 'Failed to create exam');
+      alert(data.message || 'تعذر إضافة الامتحان. حاول مرة أخرى.');
       return;
     }
     setForm({ ...form, examTitle: '', examSubject: '', examRoom: '', examDuration: '60' });

@@ -138,7 +138,7 @@ function getAuthUser(req) {
 function requireAuth(req, res, next) {
   const user = getAuthUser(req);
   if (!user) {
-    return res.status(401).json({ success: false, message: 'Unauthorized' });
+    return res.status(401).json({ success: false, message: 'يرجى تسجيل الدخول للمتابعة' });
   }
   req.user = user;
   next();
@@ -147,14 +147,14 @@ function requireAuth(req, res, next) {
 function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user || !roles.includes(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Forbidden' });
+      return res.status(403).json({ success: false, message: 'ليست لديك صلاحية لتنفيذ هذا الإجراء' });
     }
     next();
   };
 }
 
 app.get('/api/health', (req, res) => {
-  res.json({ success: true, message: 'Server is running' });
+  res.json({ success: true, message: 'الخادم يعمل' });
 });
 
 app.post('/api/auth/register', registerLimiter, (req, res) => {
@@ -496,7 +496,7 @@ app.post('/api/students/import', requireAuth, requireRole('admin', 'teacher'), (
 app.put('/api/students/:id', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const { name, grade_level, guardian_name, guardian_phone, status } = req.body || {};
   if (!name || !grade_level) {
-    return res.status(400).json({ success: false, message: 'Name and grade level are required' });
+    return res.status(400).json({ success: false, message: 'اسم الطالب والصف مطلوبان' });
   }
 
   db.prepare(`
@@ -539,7 +539,7 @@ app.get('/api/attendance', requireAuth, requireRole('admin', 'teacher'), (req, r
 app.post('/api/attendance', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const { student_id, date, status, notes } = req.body || {};
   if (!student_id || !date || !status) {
-    return res.status(400).json({ success: false, message: 'Student, date and status are required' });
+    return res.status(400).json({ success: false, message: 'الطالب والتاريخ والحالة مطلوبة' });
   }
 
   const existing = db.prepare('SELECT * FROM attendance WHERE student_id = ? AND date = ?').get(student_id, date);
@@ -557,7 +557,7 @@ app.post('/api/attendance', requireAuth, requireRole('admin', 'teacher'), (req, 
   }
 
   db.save();
-  res.status(201).json({ success: true, message: 'Attendance recorded' });
+  res.status(201).json({ success: true, message: 'تم تسجيل الحضور' });
 });
 
 app.get('/api/grades', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
@@ -573,7 +573,7 @@ app.get('/api/grades', requireAuth, requireRole('admin', 'teacher'), (req, res) 
 app.post('/api/grades', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const { student_id, subject, exam_name, score, max_score } = req.body || {};
   if (!student_id || !subject || !exam_name || !score || !max_score) {
-    return res.status(400).json({ success: false, message: 'Student, subject, exam, score and max score are required' });
+    return res.status(400).json({ success: false, message: 'الطالب والمادة والامتحان والدرجة والدرجة القصوى مطلوبة' });
   }
 
   const result = db.prepare(`
@@ -594,7 +594,7 @@ app.get('/api/staff', requireAuth, requireRole('admin', 'teacher'), (req, res) =
 app.post('/api/staff', requireAuth, requireRole('admin'), (req, res) => {
   const { name, role, email, phone, department } = req.body || {};
   if (!name || !role) {
-    return res.status(400).json({ success: false, message: 'Name and role are required' });
+    return res.status(400).json({ success: false, message: 'الاسم والدور الوظيفي مطلوبان' });
   }
 
   const result = db.prepare(`
@@ -615,7 +615,7 @@ app.get('/api/exams', requireAuth, requireRole('admin', 'teacher'), (req, res) =
 app.post('/api/exams', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const { title, subject, exam_date, duration_minutes, room } = req.body || {};
   if (!title || !subject || !exam_date) {
-    return res.status(400).json({ success: false, message: 'Title, subject and exam date are required' });
+    return res.status(400).json({ success: false, message: 'عنوان الامتحان والمادة والتاريخ مطلوبة' });
   }
 
   const result = db.prepare(`
@@ -662,7 +662,7 @@ app.get('/api/posts', requireAuth, (req, res) => {
 app.post('/api/posts', authLimiter, requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const { title, text, mediaType, mediaUrl, visibility = 'public' } = req.body || {};
   if (typeof title !== 'string' || !title.trim() || title.length > 160 || typeof text !== 'string' || !text.trim() || text.length > 5000) {
-    return res.status(400).json({ success: false, message: 'Title and text are required' });
+    return res.status(400).json({ success: false, message: 'عنوان المنشور ونصه مطلوبان' });
   }
   const mediaError = validatePostMedia(mediaType || 'text', mediaUrl);
   if (mediaError || !['public', 'private', 'teachers'].includes(visibility)) {
@@ -682,14 +682,14 @@ app.post('/api/posts', authLimiter, requireAuth, requireRole('admin', 'teacher')
 
 app.put('/api/posts/:id', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const post = db.prepare('SELECT * FROM posts WHERE id = ?').get(req.params.id);
-  if (!post) return res.status(404).json({ success: false, message: 'Post not found' });
+  if (!post) return res.status(404).json({ success: false, message: 'المنشور غير موجود' });
   if (req.user.role !== 'admin' && req.user.id !== post.author_id) {
-    return res.status(403).json({ success: false, message: 'Forbidden' });
+    return res.status(403).json({ success: false, message: 'ليست لديك صلاحية لتعديل هذا المنشور' });
   }
 
   const { title, text, mediaType, mediaUrl, visibility } = req.body || {};
   if (typeof title !== 'string' || !title.trim() || title.length > 160 || typeof text !== 'string' || !text.trim() || text.length > 5000) {
-    return res.status(400).json({ success: false, message: 'Title and text are required' });
+    return res.status(400).json({ success: false, message: 'عنوان المنشور ونصه مطلوبان' });
   }
   const nextVisibility = visibility || post.visibility;
   const nextMediaType = mediaType || 'text';
@@ -710,14 +710,41 @@ app.put('/api/posts/:id', requireAuth, requireRole('admin', 'teacher'), (req, re
 
 app.delete('/api/posts/:id', requireAuth, requireRole('admin', 'teacher'), (req, res) => {
   const post = db.prepare('SELECT * FROM posts WHERE id = ?').get(req.params.id);
-  if (!post) return res.status(404).json({ success: false, message: 'Post not found' });
+  if (!post) return res.status(404).json({ success: false, message: 'المنشور غير موجود' });
   if (req.user.role !== 'admin' && req.user.id !== post.author_id) {
-    return res.status(403).json({ success: false, message: 'Forbidden' });
+    return res.status(403).json({ success: false, message: 'ليست لديك صلاحية لحذف هذا المنشور' });
   }
 
   db.prepare('DELETE FROM posts WHERE id = ?').run(req.params.id);
   db.save();
-  res.json({ success: true, message: 'Post deleted' });
+  res.json({ success: true, message: 'تم حذف المنشور' });
+});
+
+app.use((req, res) => {
+  res.status(404).json({ success: false, message: 'المسار المطلوب غير موجود' });
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+
+  const status = error?.type === 'entity.too.large'
+    ? 413
+    : Number(error?.statusCode || error?.status);
+  const responseStatus = Number.isInteger(status) && status >= 400 && status < 500 ? status : 500;
+
+  if (responseStatus >= 500) {
+    console.error('Unhandled API error:', req.method, req.originalUrl, error);
+  }
+
+  const message = responseStatus === 413
+    ? 'حجم الطلب أكبر من الحد المسموح'
+    : responseStatus === 400
+      ? 'الطلب غير صالح، راجع البيانات وحاول مرة أخرى'
+      : responseStatus >= 500
+        ? 'حدث خطأ مؤقت. حاول مرة أخرى بعد قليل'
+        : 'تعذر إكمال الطلب';
+
+  res.status(responseStatus).json({ success: false, message });
 });
 
 app.listen(PORT, () => {
