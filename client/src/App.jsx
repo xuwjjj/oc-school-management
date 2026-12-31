@@ -885,7 +885,7 @@ function App() {
             </div>
             <p>{post.text}</p>
             {post.media_type !== 'text' && post.media_url && (
-              post.media_type === 'image' ? <img src={post.media_url} alt={post.title} referrerPolicy="no-referrer" loading="lazy" /> : <video controls src={post.media_url} referrerPolicy="no-referrer" />
+              post.media_type === 'image' ? <img src={post.media_url} alt={post.title} referrerPolicy="no-referrer" loading="lazy" /> : <video controls preload="none" poster="/media/facebook-reels-background.png" src={post.media_url} referrerPolicy="no-referrer" />
             )}
             <small>بواسطة: {post.author_name} • {new Date(post.created_at).toLocaleDateString('ar-IQ')}</small>
           </article>
