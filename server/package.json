@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
+    "dev:lan": "node --watch src/dev-lan.js",
     "start": "node src/server.js",
     "bot": "node src/bot.js"
   },

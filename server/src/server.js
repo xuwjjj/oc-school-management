@@ -10,6 +10,7 @@ dotenv.config();
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
 const isProduction = process.env.NODE_ENV === 'production';
+const HOST = process.env.HOST || (isProduction ? '0.0.0.0' : '127.0.0.1');
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
@@ -72,6 +73,44 @@ const loginLimiter = rateLimit({
   legacyHeaders: false,
   message: { success: false, message: 'محاولات دخول كثيرة، حاول بعد 15 دقيقة.' }
 });
+
+const LOGIN_FAILURE_LIMIT = 5;
+const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+
+function isLoginLocked(userId, now = Date.now()) {
+  const state = db.prepare('SELECT locked_until FROM login_attempts WHERE user_id = ?').get(userId);
+  return Number(state?.locked_until || 0) > now;
+}
+
+function recordLoginFailure(userId, now = Date.now()) {
+  const state = db.prepare('SELECT failed_attempts, window_started_at FROM login_attempts WHERE user_id = ?').get(userId);
+  const startedAt = Number(state?.window_started_at || 0);
+  const isInWindow = Boolean(state) && now >= startedAt && now - startedAt < LOGIN_FAILURE_WINDOW_MS;
+  const failedAttempts = isInWindow ? Number(state.failed_attempts) + 1 : 1;
+  const windowStartedAt = isInWindow ? startedAt : now;
+  const lockedUntil = failedAttempts >= LOGIN_FAILURE_LIMIT ? now + LOGIN_LOCKOUT_MS : 0;
+
+  if (state) {
+    db.prepare(`
+      UPDATE login_attempts
+      SET failed_attempts = ?, window_started_at = ?, locked_until = ?
+      WHERE user_id = ?
+    `).run(failedAttempts, windowStartedAt, lockedUntil, userId);
+  } else {
+    db.prepare(`
+      INSERT INTO login_attempts (user_id, failed_attempts, window_started_at, locked_until)
+      VALUES (?, ?, ?, ?)
+    `).run(userId, failedAttempts, windowStartedAt, lockedUntil);
+  }
+
+  db.save();
+}
+
+function clearLoginFailures(userId) {
+  const result = db.prepare('DELETE FROM login_attempts WHERE user_id = ?').run(userId);
+  if (result.changes) db.save();
+}
 
 const registerLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -265,7 +304,7 @@ app.post('/api/auth/register', registerLimiter, (req, res) => {
 app.post('/api/auth/login', loginLimiter, (req, res) => {
   const { username, password } = req.body || {};
   const identifier = String(username || '').trim();
-  if (!identifier || !password) {
+  if (!identifier || typeof password !== 'string' || !password) {
     return res.status(400).json({ success: false, message: 'اسم المستخدم وكلمة المرور مطلوبان' });
   }
 
@@ -274,10 +313,18 @@ app.post('/api/auth/login', loginLimiter, (req, res) => {
     user = findUserByEmail(identifier);
   }
 
-  if (!user || !user.password_hash || !comparePassword(password, user.password_hash)) {
+  if (!user || !user.password_hash) {
     return res.status(401).json({ success: false, message: 'بيانات الدخول غير صحيحة' });
   }
 
+  const locked = isLoginLocked(user.id);
+  const passwordMatches = comparePassword(password, user.password_hash);
+  if (locked || !passwordMatches) {
+    if (!locked) recordLoginFailure(user.id);
+    return res.status(401).json({ success: false, message: 'بيانات الدخول غير صحيحة' });
+  }
+
+  clearLoginFailures(user.id);
   const token = issueToken(user);
   return res.json({ success: true, token, user: { id: user.id, name: user.name, username: user.username, email: user.email, role: user.role } });
 });
@@ -506,7 +553,14 @@ app.put('/api/students/:id', requireAuth, requireRole('admin', 'teacher'), (req,
   `).run(name, grade_level, guardian_name || '', guardian_phone || '', status || 'active', req.params.id);
 
   db.save();
-  res.json({ success: true, student: db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.id) });
+  const student = req.user.role === 'admin'
+    ? db.prepare('SELECT * FROM students WHERE id = ?').get(req.params.id)
+    : db.prepare(`
+      SELECT id, name, grade_level, guardian_name, status, created_at,
+             gender, phone, city, section, photo
+      FROM students WHERE id = ?
+    `).get(req.params.id);
+  res.json({ success: true, student });
 });
 
 app.delete('/api/students/:id', requireAuth, requireRole('admin'), (req, res) => {
@@ -519,6 +573,7 @@ app.delete('/api/students/:id', requireAuth, requireRole('admin'), (req, res) =>
   db.prepare('DELETE FROM grades WHERE student_id = ?').run(student.id);
   db.prepare('DELETE FROM students WHERE id = ?').run(student.id);
   if (student.user_id) {
+    db.prepare('DELETE FROM login_attempts WHERE user_id = ?').run(student.user_id);
     db.prepare("DELETE FROM users WHERE id = ? AND role = 'student'").run(student.user_id);
   }
 
@@ -747,6 +802,6 @@ app.use((error, req, res, next) => {
   res.status(responseStatus).json({ success: false, message });
 });
 
-app.listen(PORT, () => {
-  console.log(`API running on http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`API running on http://${HOST}:${PORT}`);
 });
